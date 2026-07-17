@@ -1,0 +1,22 @@
+{
+  "name": "ai-odds-maker",
+  "version": "1.0.0",
+  "description": "AI-powered prediction markets on 0G",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently \"npm run dev:frontend\" \"npm run dev:agent\"",
+    "dev:frontend": "cd frontendV2 && npm run dev",
+    "dev:agent": "cd agent && npm run start",
+    "build": "npm run build:contracts && npm run build:frontend",
+    "build:contracts": "cd contracts && forge build",
+    "build:frontend": "cd frontendV2 && npm run build",
+    "test": "npm run test:contracts",
+    "test:contracts": "cd contracts && forge test --offline",
+    "test:storage": "cd agent && npm run test:storage",
+    "test:compute": "cd agent && npm run test:compute",
+    "deploy": "cd contracts && forge script script/Deploy.s.sol:DeployOddsMaker --rpc-url og_testnet --broadcast --legacy -vvv"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.0"
+  }
+}
