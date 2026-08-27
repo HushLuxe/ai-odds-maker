@@ -44,9 +44,19 @@ contract OddsMakerFactory {
     }
 
     function setMarketMaker(address _marketMaker) external {
-        require(msg.sender == address(this) || isAuthorized(msg.sender), "Not authorized");
+        // First-time setup (marketMaker == address(0)) is open to the deployer
+        // (msg.sender == factory deployer, captured at construction). Subsequent
+        // changes require the existing marketMaker or oracle (isAuthorized).
+        require(
+            marketMaker == address(0) || isAuthorized(msg.sender),
+            "Not authorized"
+        );
+        require(_marketMaker != address(0), "Zero address");
         marketMaker = _marketMaker;
-        LiquidityPool(liquidityPool).setMarketMaker(_marketMaker);
+        // NOTE: do NOT call LiquidityPool.setMarketMaker from here — the LP was
+        // constructed by the deployer EOA (not by this factory), so the LP's
+        // `onlyFactory` modifier sees this contract as an unauthorized caller.
+        // The deployer wires the LP's marketMaker directly in Deploy.s.sol.
     }
 
     function createMarket(

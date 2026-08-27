@@ -19,7 +19,9 @@ contract DeployOddsMaker is Script {
         MockUSDT usdt = new MockUSDT();
         console.log("USDT:", address(usdt));
 
-        // Deploy LiquidityPool
+        // Deploy LiquidityPool — constructed by the deployer EOA, so its
+        // `factory` field is the deployer. We do the LP wiring from the
+        // deployer directly (LP's onlyFactory modifier sees msg.sender == deployer).
         LiquidityPool liquidityPool = new LiquidityPool(address(usdt));
         console.log("LiquidityPool:", address(liquidityPool));
 
@@ -35,15 +37,20 @@ contract DeployOddsMaker is Script {
         );
         console.log("OddsMakerFactory:", address(factory));
 
-        // Setup permissions
+        // Wire roles (deployer EOA does it directly — see note above about LP).
+        // 1) Set market maker on the LP (deployer is LP's `factory`).
+        liquidityPool.setMarketMaker(marketMakerAddress);
+        // 2) Set market maker on the Factory — first-time setup is open (see
+        //    OddsMakerFactory.setMarketMaker's `marketMaker == address(0)` path).
         factory.setMarketMaker(marketMakerAddress);
+        // 3) Authorise the odds-maker + oracle wallets on OddsOracle.
         oracle.authorizeAgent(marketMakerAddress);
         oracle.authorizeAgent(oracleAddress);
 
-        // Fund market maker
+        // Fund market maker with 10000 USDT for AMM trading.
         usdt.transfer(marketMakerAddress, 10000 * 10**18);
 
-        // Fund liquidity pool
+        // Deposit 50000 USDT into the LP as protocol-owned liquidity.
         usdt.approve(address(liquidityPool), 50000 * 10**18);
         liquidityPool.deposit(50000 * 10**18);
 

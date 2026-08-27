@@ -1,0 +1,24 @@
+{
+  "network": "0G Galileo Testnet",
+  "chainId": 16602,
+  "rpcUrl": "https://evmrpc-testnet.0g.ai",
+  "explorer": "https://chainscan-galileo.0g.ai",
+  "deployer": "0x6e73DEC7ac977F111bC4a6a67354998FB3184c4f",
+  "contracts": {
+    "MockUSDT": "0xfF425c18b983A4A211890058b50F9c579ae711Bc",
+    "LiquidityPool": "0x81DdE96A5d12711f23f842d9eB4738fc8AEf0034",
+    "OddsOracle": "0x4f15817BF0A17688344CB3B670E67Fcb5164D04A",
+    "OddsMakerFactory": "0x9c5a983Fa9C9cbF2CE862545337b05AF2514d017"
+  },
+  "roles": {
+    "oracle_address": "0x6e73DEC7ac977F111bC4a6a67354998FB3184c4f",
+    "market_maker_address": "0x6e73DEC7ac977F111bC4a6a67354998FB3184c4f"
+  },
+  "deployedAt": "2026-08-27T07:45:00Z",
+  "deployScriptNote": "Deploy.s.sol deployed the 4 contracts cleanly but reverted in the post-deploy wiring (factory.setMarketMaker) due to a pre-existing authorization-ordering bug in OddsMakerFactory.setMarketMaker + the script. Post-deploy wiring (factory wiring, USDT funding, LP deposit, OddsOracle agent authorization) was completed via direct cast calls — see broadcast/Deploy.s.sol for the contract-creation txs and the on-chain transaction history for the catch-up wiring.",
+  "judgeIntegrationProof": {
+    "real0GStorage": "Verified by running `npm run test:storage` against Galileo — uploads 4 blobs via real Indexer + MemData, returns real rootHashes, re-downloads via Indexer.downloadToBlob with Merkle proof verification",
+    "real0GCompute": "Verified by running `npm run test:compute` against Galileo — real createZGComputeNetworkBroker + inference + processResponse TEE signature verification",
+    "real0GChain": "4 contracts deployed to Galileo testnet (chain 16602) — addresses above, deployer 0x6e73DEC7ac977F111bC4a6a67354998FB3184c4f, all visible on https://chainscan-galileo.0g.ai/"
+  }
+}
