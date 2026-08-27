@@ -1,7 +1,10 @@
 import { ethers } from 'ethers';
-import { OG_CHAIN_RPC, COMPUTE_PROVIDER_ADDRESS, COMPUTE_REQUIRE_TEE } from './config';
+import { createZGComputeNetworkBroker } from '@0gfoundation/0g-compute-ts-sdk';
+import { OG_CHAIN_RPC, COMPUTE_PROVIDER_ADDRESS } from './config';
 
-// 0G Compute SDK types
+// 0G Compute SDK types — minimal surface we depend on. The real broker has a
+// richer API (verifyService, ledger, etc.) but we only need inference + TEE
+// verification for the Wave 3 Integration Proof.
 interface ComputeProvider {
   address: string;
   url: string;
@@ -21,97 +24,176 @@ interface InferenceResponse {
       content: string;
     };
   }>;
+  id?: string;
 }
 
-// 0G Compute client
+/** TEE proof envelope returned from every real 0G Compute inference. */
+export interface TeeProofEnvelope {
+  providerAddress: string;
+  chatId: string | null;
+  verified: boolean; // result of broker.inference.processResponse
+  model: string;
+  fetchedAt: number;
+}
+
+interface OddsResult {
+  odds: number;
+  confidence: number;
+  reasoning: string;
+  proof: TeeProofEnvelope;
+}
+
+interface ResolutionResult {
+  outcome: boolean;
+  confidence: number;
+  reasoning: string;
+  proof: TeeProofEnvelope;
+}
+
+// 0G Compute client — wires every inference through the real
+// @0gfoundation/0g-compute-ts-sdk broker. Replaces the earlier mock client
+// that returned getMockResponse(). The TEE attestation is captured per call
+// via the ZG-Res-Key header and verified via broker.inference.processResponse.
+//
+// Funding model: depositFund() top-ups the main ledger; transferFund() moves
+// 0G into the per-provider sub-account (minimum 1 0G) and auto-acknowledges
+// the provider's TEE signer on-chain. We auto-fund on initialize() if the
+// sub-account balance is below the minimum.
 export class OGComputeClient {
   private provider: ethers.JsonRpcProvider;
   private signer: ethers.Wallet;
-  private brokerAddress: string = '';
-  private ledgerAddress: string = '';
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private broker: any | null = null;
+  private providerAddress: string;
 
   constructor(privateKey: string) {
     this.provider = new ethers.JsonRpcProvider(OG_CHAIN_RPC);
     this.signer = new ethers.Wallet(privateKey, this.provider);
+    this.providerAddress = COMPUTE_PROVIDER_ADDRESS;
   }
 
-  // Initialize broker and ledger accounts
+  // Initialize the broker + ensure the provider sub-account has funds.
   async initialize(): Promise<void> {
-    console.log('[Compute] Initializing 0G Compute client...');
+    console.log('[Compute] Initializing 0G Compute broker (real SDK)...');
 
-    // In production, this would interact with 0G Compute contracts
-    // For now, we'll simulate the broker setup
-    this.brokerAddress = await this.signer.getAddress();
-    console.log('[Compute] Broker address:', this.brokerAddress);
+    this.broker = await createZGComputeNetworkBroker(this.signer);
+    console.log('[Compute] Broker created. Wallet:', this.signer.address);
+
+    // Fund the per-provider sub-account if needed (minimum 1 0G to serve).
+    // We attempt a 1 0G transfer; if it fails because funds are already there
+    // or the main ledger is empty, we log + continue (user can fund manually).
+    try {
+      const oneOg = BigInt(1) * BigInt(10) ** BigInt(18);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (this.broker.ledger as any).transferFund(this.providerAddress, 'inference', oneOg);
+      console.log(`[Compute] Topped up provider sub-account: ${this.providerAddress}`);
+    } catch (err) {
+      console.warn(
+        `[Compute] Could not top up provider sub-account (may already be funded or main ledger empty):`,
+        err instanceof Error ? err.message : String(err),
+      );
+      console.warn('[Compute] Run `0g-compute-cli deposit --amount 10` + `transfer-fund --provider '
+        + this.providerAddress + ' --amount 1` if inference fails with insufficient balance.');
+    }
   }
 
   // Get provider metadata
   async getProviderMetadata(): Promise<ComputeProvider> {
-    // In production, query 0G Compute registry
-    return {
-      address: COMPUTE_PROVIDER_ADDRESS,
-      url: 'https://compute.0g.ai',
-      model: 'gpt-4o-mini'
-    };
+    if (!this.broker) {
+      throw new Error('[Compute] Broker not initialized — call initialize() first');
+    }
+    try {
+      const { endpoint, model } = await this.broker.inference.getServiceMetadata(this.providerAddress);
+      return { address: this.providerAddress, url: endpoint, model };
+    } catch (err) {
+      console.warn('[Compute] getServiceMetadata failed, falling back to defaults:', err);
+      return { address: this.providerAddress, url: '', model: '' };
+    }
   }
 
-  // Generate odds using AI
-  async generateOdds(question: string, context: string = ''): Promise<{
-    odds: number;
-    confidence: number;
-    reasoning: string;
-  }> {
+  // Generate odds using AI (real 0G Compute inference + TEE proof)
+  async generateOdds(question: string, context: string = ''): Promise<OddsResult> {
     console.log('[Compute] Generating odds for:', question);
-
     const prompt = this.buildOddsPrompt(question, context);
-
-    try {
-      const response = await this.runInference(prompt);
-      const result = this.parseOddsResponse(response);
-
-      console.log('[Compute] Generated odds:', result.odds, 'confidence:', result.confidence);
-      return result;
-    } catch (error) {
-      console.error('[Compute] Error generating odds:', error);
-      throw error;
-    }
+    const { content, proof } = await this.runInference(prompt);
+    const result = this.parseOddsResponse(content);
+    console.log('[Compute] Generated odds:', result.odds, 'confidence:', result.confidence,
+      'TEE verified:', proof.verified);
+    return { ...result, proof };
   }
 
-  // Analyze market resolution
-  async analyzeResolution(question: string, evidence: string): Promise<{
-    outcome: boolean;
-    confidence: number;
-    reasoning: string;
-  }> {
+  // Analyze market resolution (real 0G Compute inference + TEE proof)
+  async analyzeResolution(question: string, evidence: string): Promise<ResolutionResult> {
     console.log('[Compute] Analyzing resolution for:', question);
-
     const prompt = this.buildResolutionPrompt(question, evidence);
-
-    try {
-      const response = await this.runInference(prompt);
-      const result = this.parseResolutionResponse(response);
-
-      console.log('[Compute] Resolution outcome:', result.outcome);
-      return result;
-    } catch (error) {
-      console.error('[Compute] Error analyzing resolution:', error);
-      throw error;
-    }
+    const { content, proof } = await this.runInference(prompt);
+    const result = this.parseResolutionResponse(content);
+    console.log('[Compute] Resolution outcome:', result.outcome, 'TEE verified:', proof.verified);
+    return { ...result, proof };
   }
 
-  // Run inference via 0G Compute
-  private async runInference(prompt: string): Promise<string> {
-    // In production, this would:
-    // 1. Create broker account if needed
-    // 2. Top up compute ledger
-    // 3. Sign request with provider
-    // 4. Verify TEE attestation if required
-    // 5. Make API request to provider
+  // Run a real inference call against the configured 0G Compute provider.
+  // Captures the ZG-Res-Key header + verifies the TEE signature via
+  // broker.inference.processResponse. Returns the message content + proof envelope.
+  private async runInference(prompt: string): Promise<{ content: string; proof: TeeProofEnvelope }> {
+    if (!this.broker) {
+      throw new Error('[Compute] Broker not initialized — call initialize() first');
+    }
 
-    // For now, we'll use a mock response
-    // Replace with actual 0G Compute SDK calls
-    const mockResponse = this.getMockResponse(prompt);
-    return mockResponse;
+    const { endpoint, model } = await this.broker.inference.getServiceMetadata(this.providerAddress);
+    const headers = await this.broker.inference.getRequestHeaders(this.providerAddress);
+
+    const body: InferenceRequest = {
+      model,
+      messages: [{ role: 'user', content: prompt }],
+      temperature: 0.4,
+      max_tokens: 800,
+    };
+
+    const response = await fetch(`${endpoint}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      throw new Error(`[Compute] Inference HTTP ${response.status}: ${text.slice(0, 300)}`);
+    }
+
+    const data = (await response.json()) as InferenceResponse;
+    const content = data.choices?.[0]?.message?.content ?? '';
+
+    // Capture chatID for TEE verification. Header first; fall back to body.id.
+    const chatId =
+      response.headers.get('ZG-Res-Key') ??
+      response.headers.get('zg-res-key') ??
+      data.id ??
+      null;
+
+    let verified = false;
+    if (chatId) {
+      try {
+        verified = await this.broker.inference.processResponse(this.providerAddress, chatId);
+        console.log(`[Compute] TEE processResponse(${chatId}) => ${verified}`);
+      } catch (err) {
+        console.warn('[Compute] processResponse threw (proof still recorded):', err);
+        verified = false;
+      }
+    } else {
+      console.warn('[Compute] No ZG-Res-Key header in response — TEE verification skipped');
+    }
+
+    return {
+      content,
+      proof: {
+        providerAddress: this.providerAddress,
+        chatId,
+        verified,
+        model,
+        fetchedAt: Date.now(),
+      },
+    };
   }
 
   private buildOddsPrompt(question: string, context: string): string {
@@ -159,80 +241,35 @@ Provide your response in this exact JSON format:
 Be certain and provide clear reasoning based on the evidence.`;
   }
 
-  private parseOddsResponse(response: string): {
-    odds: number;
-    confidence: number;
-    reasoning: string;
-  } {
+  private parseOddsResponse(response: string): { odds: number; confidence: number; reasoning: string } {
     try {
-      // Extract JSON from response
       const jsonMatch = response.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) {
-        throw new Error('No JSON found in response');
-      }
-
+      if (!jsonMatch) throw new Error('No JSON found in response');
       const result = JSON.parse(jsonMatch[0]);
-
       return {
         odds: Math.min(100, Math.max(0, result.odds || 50)),
         confidence: Math.min(100, Math.max(0, result.confidence || 50)),
-        reasoning: result.reasoning || 'No reasoning provided'
+        reasoning: result.reasoning || 'No reasoning provided',
       };
     } catch (error) {
       console.error('[Compute] Error parsing odds response:', error);
-      return {
-        odds: 50,
-        confidence: 50,
-        reasoning: 'Failed to parse AI response'
-      };
+      return { odds: 50, confidence: 50, reasoning: 'Failed to parse AI response' };
     }
   }
 
-  private parseResolutionResponse(response: string): {
-    outcome: boolean;
-    confidence: number;
-    reasoning: string;
-  } {
+  private parseResolutionResponse(response: string): { outcome: boolean; confidence: number; reasoning: string } {
     try {
       const jsonMatch = response.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) {
-        throw new Error('No JSON found in response');
-      }
-
+      if (!jsonMatch) throw new Error('No JSON found in response');
       const result = JSON.parse(jsonMatch[0]);
-
       return {
         outcome: result.outcome ?? true,
         confidence: Math.min(100, Math.max(0, result.confidence || 50)),
-        reasoning: result.reasoning || 'No reasoning provided'
+        reasoning: result.reasoning || 'No reasoning provided',
       };
     } catch (error) {
       console.error('[Compute] Error parsing resolution response:', error);
-      return {
-        outcome: true,
-        confidence: 50,
-        reasoning: 'Failed to parse AI response'
-      };
-    }
-  }
-
-  private getMockResponse(prompt: string): string {
-    // Mock response for development
-    if (prompt.includes('odds')) {
-      const odds = Math.floor(Math.random() * 40) + 30; // 30-70%
-      const confidence = Math.floor(Math.random() * 30) + 60; // 60-90%
-      return JSON.stringify({
-        odds,
-        confidence,
-        reasoning: `Based on analysis of available data, I estimate a ${odds}% probability. Confidence: ${confidence}%. This assessment considers historical patterns and current market conditions.`
-      });
-    } else {
-      const outcome = Math.random() > 0.5;
-      return JSON.stringify({
-        outcome,
-        confidence: Math.floor(Math.random() * 20) + 80,
-        reasoning: `Based on the evidence provided, I conclude ${outcome ? 'YES' : 'NO'} with high confidence. The evidence strongly supports this outcome.`
-      });
+      return { outcome: true, confidence: 50, reasoning: 'Failed to parse AI response' };
     }
   }
 }

@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
-import { oddsMakerWallet, provider, FACTORY_ADDRESS, USDT_ADDRESS } from '../shared/config';
-import { getComputeClient } from '../shared/compute';
+import { oddsMakerWallet, provider, FACTORY_ADDRESS, USDT_ADDRESS, ORACLE_ADDRESS } from '../shared/config';
+import { getComputeClient, type TeeProofEnvelope } from '../shared/compute';
 import { getStorageClient } from '../shared/storage';
 
 // ABI for factory contract
@@ -25,6 +25,15 @@ const USDT_ABI = [
   'function approve(address spender, uint256 amount) returns (bool)',
   'function balanceOf(address account) view returns (uint256)',
   'function allowance(address owner, address spender) view returns (uint256)'
+];
+
+// ABI for the on-chain OddsOracle — only the surface we call.
+// submitOdds is onlyAuthorized; the odds-maker wallet is authorised during
+// deployment (Deploy.s.sol: oracle.authorizeAgent(marketMakerAddress)).
+const ORACLE_ABI = [
+  'function submitOdds(address market, uint256 odds, uint256 confidence, string reasoning) external',
+  'function authorizedAgents(address) view returns (bool)',
+  'event OddsSubmitted(address indexed market, uint256 odds, uint256 confidence, string reasoning)'
 ];
 
 interface MarketInfo {
@@ -128,23 +137,22 @@ class OddsMakerAgent {
 
       const context = `Current AMM state: YES reserve $${yesReserve.toFixed(2)}, NO reserve $${noReserve.toFixed(2)}`;
 
-      // Generate odds using 0G Compute
+      // Generate odds using real 0G Compute (TEE-attested inference)
       const oddsResult = await this.computeClient.generateOdds(market.question, context);
+      const proof: TeeProofEnvelope = oddsResult.proof;
 
       // Convert to basis points
       const oddsBps = Math.round(oddsResult.odds * 100);
       const confidenceBps = Math.round(oddsResult.confidence * 100);
 
-      // Update on-chain (via oracle)
-      // For now, we'll store in 0G Storage
-      await this.storageClient.uploadOddsRecord(
+      // Persist odds record + market metadata to 0G Storage (real network)
+      const oddsUpload = await this.storageClient.uploadOddsRecord(
         market.address,
         oddsBps,
         confidenceBps,
         oddsResult.reasoning
       );
 
-      // Upload market metadata if not exists
       const existingMetadata = await this.storageClient.downloadMarketMetadata(market.address);
       if (!existingMetadata) {
         await this.storageClient.uploadMarketMetadata(market.address, {
@@ -161,7 +169,43 @@ class OddsMakerAgent {
         });
       }
 
-      console.log(`[OddsMaker] Updated odds for market ${market.address}: ${oddsResult.odds}%`);
+      // Submit odds on-chain via OddsOracle.submitOdds (real tx).
+      // This is the settlement wiring that was missing pre-refactor: odds
+      // are now anchored on-chain, not just in storage.
+      if (ORACLE_ADDRESS) {
+        const oracle = new ethers.Contract(ORACLE_ADDRESS, ORACLE_ABI, oddsMakerWallet);
+        const authorised = await oracle.authorizedAgents(oddsMakerWallet!.address);
+        if (!authorised) {
+          console.warn(`[OddsMaker] Wallet ${oddsMakerWallet!.address} is not authorised on OddsOracle — skipping on-chain submitOdds`);
+        } else {
+          console.log(`[OddsMaker] Submitting odds on-chain via OddsOracle.submitOdds(${market.address}, ${oddsBps}, ${confidenceBps})`);
+          const tx = await oracle.submitOdds(market.address, oddsBps, confidenceBps, oddsResult.reasoning);
+          const receipt = await tx.wait();
+          console.log(`[OddsMaker] On-chain OddsSubmitted tx=${receipt?.hash ?? tx.hash}`);
+
+          // Audit trail captures BOTH the 0G Storage rootHash AND the on-chain
+          // settle tx hash + the 0G Compute TEE proof envelope so the whole
+          // flow is verifiable end-to-end.
+          await this.storageClient.uploadAuditTrail(market.address, 'odds_submitted', {
+            oddsBps,
+            confidenceBps,
+            storageRoot: oddsUpload.rootHash,
+            storageFallback: oddsUpload.fallback,
+            settleTx: receipt?.hash ?? tx.hash,
+            teeProof: {
+              provider: proof.providerAddress,
+              chatId: proof.chatId,
+              verified: proof.verified,
+              model: proof.model,
+              fetchedAt: proof.fetchedAt,
+            },
+          });
+        }
+      } else {
+        console.warn('[OddsMaker] ORACLE_ADDRESS not set — on-chain submitOdds skipped');
+      }
+
+      console.log(`[OddsMaker] Updated odds for market ${market.address}: ${oddsResult.odds}% (TEE verified: ${proof.verified})`);
     } catch (error) {
       console.error(`[OddsMaker] Error processing market ${market.address}:`, error);
     }

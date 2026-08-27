@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
-import { oracleWallet, provider, FACTORY_ADDRESS } from '../shared/config';
-import { getComputeClient } from '../shared/compute';
+import { oracleWallet, provider, FACTORY_ADDRESS, ORACLE_ADDRESS } from '../shared/config';
+import { getComputeClient, type TeeProofEnvelope } from '../shared/compute';
 import { getStorageClient } from '../shared/storage';
 
 // ABI for factory contract
@@ -16,6 +16,15 @@ const MARKET_ABI = [
   'function market() view returns (tuple(string question, uint256 deadline, uint256 createdAt, address creator, uint8 state, bool outcome))',
   'function lastOdds() view returns (uint256 odds, uint256 confidence, string reasoning, uint256 timestamp)',
   'function getAmmState(address trader) view returns (uint256 yesReserve, uint256 noReserve, uint256 userYesShares, uint256 userNoShares, uint256 yesPrice, uint256 noPrice)'
+];
+
+// ABI for OddsOracle — only resolveMarket (the on-chain settle we previously
+// skipped with "for now, we just log"). Only authorized; oracle wallet is
+// authorised during deploy (Deploy.s.sol: oracle.authorizeAgent(oracleAddress)).
+const ORACLE_ABI = [
+  'function resolveMarket(address market, bool outcome, string evidence) external',
+  'function authorizedAgents(address) view returns (bool)',
+  'event MarketResolved(address indexed market, bool outcome, string evidence)'
 ];
 
 interface MarketInfo {
@@ -116,37 +125,68 @@ class OracleAgent {
       const metadata = await this.storageClient.downloadMarketMetadata(market.address);
       const evidence = metadata ? JSON.stringify(metadata) : 'No additional evidence available';
 
-      // Use 0G Compute to analyze resolution
+      // Use real 0G Compute to analyze resolution (TEE-attested)
       const resolutionResult = await this.computeClient.analyzeResolution(
         market.question,
         evidence
       );
+      const proof: TeeProofEnvelope = resolutionResult.proof;
 
       console.log(`[Oracle] Resolution outcome: ${resolutionResult.outcome}`);
       console.log(`[Oracle] Confidence: ${resolutionResult.confidence}%`);
       console.log(`[Oracle] Reasoning: ${resolutionResult.reasoning}`);
+      console.log(`[Oracle] TEE verified: ${proof.verified}`);
 
-      // Upload resolution evidence to 0G Storage
-      await this.storageClient.uploadResolutionEvidence(
+      // Upload resolution evidence to 0G Storage (real network)
+      const evidenceUpload = await this.storageClient.uploadResolutionEvidence(
         market.address,
         resolutionResult.outcome,
         resolutionResult.reasoning
       );
 
-      // Upload audit trail
-      await this.storageClient.uploadAuditTrail(
-        market.address,
-        'resolution',
-        {
-          outcome: resolutionResult.outcome,
-          confidence: resolutionResult.confidence,
-          reasoning: resolutionResult.reasoning
+      // Settle on-chain via OddsOracle.resolveMarket (real tx).
+      // This replaces the pre-refactor "For now, we just log the resolution" —
+      // markets now actually resolve on-chain.
+      let settleTxHash: string | undefined;
+      if (ORACLE_ADDRESS) {
+        const oracle = new ethers.Contract(ORACLE_ADDRESS, ORACLE_ABI, oracleWallet);
+        const authorised = await oracle.authorizedAgents(oracleWallet!.address);
+        if (!authorised) {
+          console.warn(`[Oracle] Wallet ${oracleWallet!.address} not authorised on OddsOracle — skipping on-chain resolveMarket`);
+        } else {
+          console.log(`[Oracle] Settling on-chain via OddsOracle.resolveMarket(${market.address}, ${resolutionResult.outcome})`);
+          const tx = await oracle.resolveMarket(
+            market.address,
+            resolutionResult.outcome,
+            resolutionResult.reasoning
+          );
+          const receipt = await tx.wait();
+          settleTxHash = receipt?.hash ?? tx.hash;
+          console.log(`[Oracle] On-chain MarketResolved tx=${settleTxHash}`);
         }
-      );
+      } else {
+        console.warn('[Oracle] ORACLE_ADDRESS not set — on-chain resolveMarket skipped');
+      }
 
-      // Note: In production, this would call oracle.resolveMarket() on-chain
-      // For now, we just log the resolution
-      console.log(`[Oracle] Market ${market.address} resolved as ${resolutionResult.outcome ? 'YES' : 'NO'}`);
+      // Audit trail captures BOTH the 0G Storage evidence rootHash AND the
+      // on-chain settle tx hash + the TEE proof envelope — verifiable end-to-end.
+      await this.storageClient.uploadAuditTrail(market.address, 'market_resolved', {
+        outcome: resolutionResult.outcome,
+        confidence: resolutionResult.confidence,
+        reasoning: resolutionResult.reasoning,
+        storageRoot: evidenceUpload.rootHash,
+        storageFallback: evidenceUpload.fallback,
+        settleTx: settleTxHash,
+        teeProof: {
+          provider: proof.providerAddress,
+          chatId: proof.chatId,
+          verified: proof.verified,
+          model: proof.model,
+          fetchedAt: proof.fetchedAt,
+        },
+      });
+
+      console.log(`[Oracle] Market ${market.address} resolved as ${resolutionResult.outcome ? 'YES' : 'NO'} (on-chain tx: ${settleTxHash ?? 'skipped'})`);
 
     } catch (error) {
       console.error(`[Oracle] Error resolving market ${market.address}:`, error);
