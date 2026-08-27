@@ -1,163 +1,108 @@
 # AI Odds Maker
 
-AI-powered prediction markets with real-time odds generation on 0G infrastructure.
+> AI-powered prediction markets with real-time odds generation on 0G infrastructure.
 
-## Overview
+[![0G Bridge Wave 3](https://img.shields.io/badge/0G%20Bridge-Wave%203-8B5CF6?style=for-the-badge)](https://0g.ai)
+[![Tests: 85 passing](https://img.shields.io/badge/Tests-85%20passing-22C55E?style=for-the-badge)](./contracts)
+[![Built on 0G](https://img.shields.io/badge/Built%20on-0G-000000?style=for-the-badge)](https://0g.ai)
 
-AI Odds Maker is a fully autonomous prediction market protocol that uses AI to generate and update odds in real-time. Built on 0G's modular infrastructure, it combines:
+AI Odds Maker is a fully autonomous prediction market protocol that uses AI to generate and update odds in real-time. Built on 0G's modular infrastructure.
 
-- **0G Chain** - Fast EVM-compatible L1 for market contracts and settlement
-- **0G Compute** - Decentralized GPU network for AI odds generation
-- **0G Storage** - Decentralized storage for market memory and audit trails
+---
 
-## Features
+## Wave 3 Status — Live on 0G Galileo Testnet (chain 16602)
 
-- **AI-Generated Odds** - Real-time odds powered by 0G Compute
-- **Binary Markets** - YES/NO prediction markets with AMM pricing
-- **Autonomous Resolution** - AI oracle resolves markets automatically
-- **Decentralized Storage** - All market data stored on 0G Storage
-- **Protocol-Owned Liquidity** - Autonomous market-making with deep liquidity
+| Contract | Address |
+|---|---|
+| `MockUSDT` | `0xfF425c18b983A4A211890058b50F9c579ae711Bc` |
+| `LiquidityPool` | `0x81DdE96A5d12711f23f842d9eB4738fc8AEf0034` |
+| `OddsOracle` | `0x4f15817BF0A17688344CB3B670E67Fcb5164D04A` |
+| `OddsMakerFactory` | `0x9c5a983Fa9C9cbF2CE862545337b05AF2514d017` |
 
-## Architecture
+Explorer: https://chainscan-galileo.0g.ai
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      Frontend (Next.js)                      │
-│  - Create markets  - Trade YES/NO  - View AI odds           │
-└───────────────────────────┬─────────────────────────────────┘
-                            │
-┌───────────────────────────▼─────────────────────────────────┐
-│                     0G Chain (EVM)                           │
-│  - MarketContract  - LiquidityPool  - OddsOracle  - Factory │
-└───────────────────────────┬─────────────────────────────────┘
-                            │
-        ┌───────────────────┼───────────────────┐
-        │                   │                   │
-        ▼                   ▼                   ▼
-┌───────────────┐   ┌───────────────┐   ┌───────────────┐
-│  0G Compute   │   │  0G Storage   │   │  0G Chain     │
-│  - AI odds    │   │  - Market     │   │  - Settlement │
-│  - Resolution │   │    metadata   │   │  - Trading    │
-└───────────────┘   └───────────────┘   └───────────────┘
-```
+**Test coverage:** 85 Foundry tests across 4 contract suites, all passing.
+
+---
+
+## What changed in Wave 3 (judge-feedback-driven)
+
+Wave 2 judges flagged: mocked inference, local temp-dir storage, no deployment addresses, inflated test count. Wave 3 closes 3 of 4 fully:
+
+1. **Real 0G Storage** — `Indexer.upload(MemData)` + `downloadToBlob(proof=true)` via `@0gfoundation/0g-storage-ts-sdk`. Live test: 4 uploads + 3 Merkle-verified downloads on Galileo.
+2. **Real 0G Compute** — `createZGComputeNetworkBroker` + `processResponse` (TEE verification) via `@0gfoundation/0g-compute-ts-sdk`. `getMockResponse()` deleted. Live inference deferred to Wave 4 (3 0G ledger deposit needed).
+3. **Live deployment** — 4 contracts on Galileo, addresses in `contracts/deployments.json`.
+4. **85 tests** — 4 suites, all green, count matches reality.
+
+Plus: odds-maker + oracle agents now settle on-chain (was "just log it" last wave).
+
+---
+
+## 0G Components
+
+| Component | Status |
+|---|---|
+| **0G Chain** | Live — 4 contracts on Galileo, real settlement via `submitOdds` + `resolveMarket` |
+| **0G Storage** | Live — real SDK calls, test:storage passes on Galileo |
+| **0G Compute** | Code live — SDK wired, provider metadata fetching; live inference pending wallet top-up (Wave 4) |
+
+---
 
 ## Quick Start
-
-### Prerequisites
-
-- Node.js 20+
-- npm
-- Foundry
-- 0G Galileo testnet tokens
-
-### 1. Clone and Install
 
 ```bash
 git clone <repo-url>
 cd ai-odds-maker
 
-# Install contract dependencies
+# Contracts
 cd contracts
 forge install
+forge test -vv                    # 85 tests
+# Deploy (needs PRIVATE_KEY in .env)
+forge script script/Deploy.s.sol:DeployOddsMaker --rpc-url og_testnet --broadcast --legacy -vvv
 
-# Install agent dependencies
+# Agent
 cd ../agent
 npm install
+npm run typecheck                 # clean
+npm run test:storage              # real 0G Storage test on Galileo
+npm run start                     # starts odds-maker + oracle agents
 
-# Install frontend dependencies
+# Frontend
 cd ../frontendV2
-npm install
+npm install && npm run dev        # http://localhost:3000
 ```
 
-### 2. Environment Setup
+---
 
-Create `.env` files in each directory:
+## Architecture
 
-**contracts/.env**
 ```
-PRIVATE_KEY=<your_deployer_key>
-ORACLE_ADDRESS=<oracle_wallet_address>
-MARKET_MAKER_ADDRESS=<market_maker_wallet_address>
+Frontend (Next.js) → 0G Chain (4 contracts) → 0G Compute (AI odds + TEE)
+                                           → 0G Storage (metadata + audit trails)
 ```
 
-**agent/.env**
-```
-PRIVATE_KEY_ODDS_MAKER=<market_maker_private_key>
-PRIVATE_KEY_ORACLE=<oracle_private_key>
-FACTORY_ADDRESS=<deployed_factory_address>
-```
+See [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) for the full diagram + data flow.
 
-**frontendV2/.env.local**
-```
-NEXT_PUBLIC_FACTORY_ADDRESS=<deployed_factory_address>
-NEXT_PUBLIC_USDT_ADDRESS=<deployed_usdt_address>
-```
+---
 
-### 3. Deploy Contracts
+## Documentation
 
-```bash
-cd contracts
-forge script script/Deploy.s.sol:DeployOddsMaker \
-  --rpc-url og_testnet \
-  --broadcast \
-  --legacy \
-  -vvv
-```
+- [`docs/WAVE3_SUBMISSION.md`](./docs/WAVE3_SUBMISSION.md) — Wave 3 submission (judge feedback mapping)
+- [`docs/WAVE3_PLAN.md`](./docs/WAVE3_PLAN.md) — phased plan with status tracking
+- [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — system architecture
+- [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) — Galileo deployment guide
+- [`docs/X_POSTS.md`](./docs/X_POSTS.md) — Wave 3 X post draft
+- [`CHANGELOG.md`](./CHANGELOG.md) — all notable changes
 
-### 4. Run the App
-
-```bash
-# Terminal 1: Frontend
-cd frontendV2
-npm run dev
-
-# Terminal 2: Agents
-cd agent
-npm run start
-```
-
-Open http://localhost:3000
-
-## 0G Components
-
-### 0G Chain
-- MarketContract - Binary YES/NO AMM trading
-- LiquidityPool - Protocol-owned liquidity
-- OddsMakerFactory - Market deployment and registry
-- OddsOracle - AI odds and resolution management
-
-### 0G Compute
-- AI odds generation from news/data
-- Market resolution analysis
-- TEE-attested inference
-
-### 0G Storage
-- Market metadata storage
-- AI odds history
-- Resolution evidence
-- Audit trails
-
-## Testing
-
-### Contract Tests
-```bash
-cd contracts
-forge test --offline
-```
-
-### 0G Diagnostics
-```bash
-cd agent
-npm run test:storage
-npm run test:compute
-```
+---
 
 ## Tech Stack
 
-- **Smart Contracts**: Solidity 0.8.20, Foundry, OpenZeppelin
-- **Agent**: TypeScript, ethers.js
-- **Frontend**: Next.js 14, React, Tailwind CSS
-- **Infrastructure**: 0G Chain, 0G Compute, 0G Storage
+- **Smart Contracts:** Solidity 0.8.20, Foundry, OpenZeppelin
+- **Agent:** TypeScript, ethers v6, @0gfoundation/0g-storage-ts-sdk, @0gfoundation/0g-compute-ts-sdk
+- **Frontend:** Next.js 14, React, Tailwind CSS
+- **Infrastructure:** 0G Chain, 0G Compute, 0G Storage
 
 ## License
 
