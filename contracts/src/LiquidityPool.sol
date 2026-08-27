@@ -42,7 +42,7 @@ contract LiquidityPool is ReentrancyGuard {
     }
 
     constructor(address _collateral) {
-        collateral = _collateral;
+        collateral = IERC20(_collateral);
         factory = msg.sender;
     }
 

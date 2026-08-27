@@ -267,6 +267,12 @@ contract MarketContract is ReentrancyGuard {
         }
     }
 
+    /// @notice Cheap view of just the market state — used by OddsMakerFactory.getActiveMarkets()
+    ///         so we don't allocate a full Market struct per loop iteration.
+    function marketState() external view returns (MarketState) {
+        return market.state;
+    }
+
     function getBuyAmount(bool isYes, uint256 collateralAmount) external view returns (uint256) {
         uint256 netCollateral = collateralAmount - (collateralAmount * tradingFee) / BPS;
 

@@ -86,7 +86,7 @@ contract OddsMakerFactory {
     function getActiveMarkets() external view returns (MarketInfo[] memory) {
         uint256 count = 0;
         for (uint256 i = 0; i < markets.length; i++) {
-            if (MarketContract(markets[i].market).market().state == MarketContract.MarketState.Active) {
+            if (MarketContract(markets[i].market).marketState() == MarketContract.MarketState.Active) {
                 count++;
             }
         }
@@ -94,7 +94,7 @@ contract OddsMakerFactory {
         MarketInfo[] memory active = new MarketInfo[](count);
         uint256 index = 0;
         for (uint256 i = 0; i < markets.length; i++) {
-            if (MarketContract(markets[i].market).market().state == MarketContract.MarketState.Active) {
+            if (MarketContract(markets[i].market).marketState() == MarketContract.MarketState.Active) {
                 active[index] = markets[i];
                 index++;
             }

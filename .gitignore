@@ -47,3 +47,4 @@ agent/temp/
 *.swp
 *.swo
 *~
+contracts/lib/
