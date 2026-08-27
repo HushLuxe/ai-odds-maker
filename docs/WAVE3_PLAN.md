@@ -172,3 +172,18 @@ If anything slips, the de-scope order is: frontend TEE badge first → ERC-7857 
 ---
 
 **Note on Wave 1 + 2:** I found no `WAVE1_SUBMISSION.md` or `WAVE2_SUBMISSION.md` files anywhere in `oghush/`. The Wave 2 submission content lived elsewhere (where?). If you can paste the prior submissions, I'll mirror their structure for Wave 3 so judges see consistency across waves.
+
+---
+
+## Status (2026-08-27, end of Phase 1)
+
+| Judge demand | Status | Evidence |
+|---|---|---|
+| #1 "inference returns random values rather than reaching 0G Compute" | **Code closed; live TEE proof deferred to Wave 4** | `getMockResponse()` deleted; real `createZGComputeNetworkBroker` wired (real provider metadata fetches `qwen/qwen2.5-omni-7b` at `compute-network-6.integratenetwork.work`); `processResponse` TEE verification wired. Live inference blocked on 0G Compute `LedgerManager` requiring 3 0G deposit; deployer wallet has 0.47 0G. Faucet top-up + re-run of `npm run test:compute` lands Wave 4. |
+| #2 "storage writes to local temp dir… instead of calling 0G Storage" | **Closed** (live) | `npm run test:storage` ran against Galileo: 4 real uploads via `Indexer + MemData` + 3 Merkle-verified downloads via `Indexer.downloadToBlob`. Real rootHashes: `0xb1adca25…08f1`, `0xefe72c8b…5c42`. Fallback=false on every upload. |
+| #3 "No contract addresses were provided" | **Closed** | 4 contracts deployed to Galileo (commit `247b4d4`): `MockUSDT 0xfF42…11Bc`, `LiquidityPool 0x81Dd…034`, `OddsOracle 0x4f15…04A`, `OddsMakerFactory 0x9c5a…017`. `contracts/deployments.json` records all addresses. On-chain wiring verified via `cast`: oracle agents authorized, LP funded with 50k USDT, marketMaker set. |
+| #4 "test count is well below what the submission states" | **In progress** (Phase 2) | Foundry suite currently 1 file ~8 cases; writing ≥40 across all 4 contracts. Submission doc will state the real count — no rounding. |
+
+**Phase 1 commits:** `c6364aa` (mocks replaced), `027e521` (contract compile bugs fixed), `247b4d4` (Galileo deploy), `9ca6b91` (compute SDK bug fix).
+
+**What I'm doing next:** Phase 2 (≥40 Foundry tests, judge demand #4) → Phase 5 (docs with the honest narrative above) → Phase 6 (final verification).

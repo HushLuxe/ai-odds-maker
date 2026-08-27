@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import "./MarketContract.sol";
 
 /**
  * @title LiquidityPool
@@ -74,7 +75,12 @@ contract LiquidityPool is ReentrancyGuard {
     function allocateToMarket(address market, uint256 amount) external onlyMarketMaker {
         require(totalDeposits - totalAllocated >= amount, "Insufficient available liquidity");
 
-        IERC20(collateral).transfer(market, amount);
+        // Approve the MarketContract to pull `amount` from the LP, then call
+        // seedLiquidity — MarketContract.seedLiquidity is onlyLiquidityPool,
+        // so only the LP can invoke it. seedLiquidity does the transferFrom
+        // (LP → market) + updates the AMM reserves atomically.
+        IERC20(collateral).approve(market, amount);
+        MarketContract(market).seedLiquidity(amount);
 
         allocations[market].allocated += amount;
         totalAllocated += amount;
