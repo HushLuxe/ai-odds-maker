@@ -73,27 +73,60 @@ export class OGComputeClient {
   }
 
   // Initialize the broker + ensure the provider sub-account has funds.
+  // Flow per 0G Compute docs:
+  //   1) ledger.depositFund(amount) — creates the main ledger account (if
+  //      missing) + deposits 0G into it. Requires wallet balance.
+  //   2) ledger.transferFund(provider, 'inference', amountWei) — moves 0G
+  //      from the main ledger into the per-provider sub-account (min 1 0G)
+  //      AND auto-acknowledges the provider's TEE signer on-chain.
+  // We attempt both on initialize() so subsequent inference calls succeed.
+  // Idempotent: if the account already exists / is funded, the calls are
+  // no-ops or revert with "already exists" which we swallow.
   async initialize(): Promise<void> {
     console.log('[Compute] Initializing 0G Compute broker (real SDK)...');
 
     this.broker = await createZGComputeNetworkBroker(this.signer);
     console.log('[Compute] Broker created. Wallet:', this.signer.address);
 
-    // Fund the per-provider sub-account if needed (minimum 1 0G to serve).
-    // We attempt a 1 0G transfer; if it fails because funds are already there
-    // or the main ledger is empty, we log + continue (user can fund manually).
+    const oneOg = BigInt(1) * BigInt(10) ** BigInt(18);
+    // depositFund takes a number (in whole 0G, not wei); transferFund takes
+    // bigint wei. Per docs: min 3 0G for ledger creation, min 1 0G for the
+    // per-provider sub-account.
+    const threeOgNumber = 3;
+
+    // 1) Create + fund the main ledger account (3 0G min per docs).
     try {
-      const oneOg = BigInt(1) * BigInt(10) ** BigInt(18);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (this.broker.ledger as any).depositFund(threeOgNumber);
+      console.log('[Compute] Main ledger funded with 3 0G');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('exist')) {
+        console.log('[Compute] Main ledger already exists — skipping deposit');
+      } else {
+        console.warn(
+          '[Compute] depositFund failed (wallet may lack 3 0G balance or deposit already made):',
+          msg,
+        );
+      }
+    }
+
+    // 2) Transfer 1 0G into the per-provider sub-account + auto-ack TEE.
+    try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await (this.broker.ledger as any).transferFund(this.providerAddress, 'inference', oneOg);
-      console.log(`[Compute] Topped up provider sub-account: ${this.providerAddress}`);
+      console.log(`[Compute] Provider sub-account topped up: ${this.providerAddress}`);
     } catch (err) {
-      console.warn(
-        `[Compute] Could not top up provider sub-account (may already be funded or main ledger empty):`,
-        err instanceof Error ? err.message : String(err),
-      );
-      console.warn('[Compute] Run `0g-compute-cli deposit --amount 10` + `transfer-fund --provider '
-        + this.providerAddress + ' --amount 1` if inference fails with insufficient balance.');
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('exist')) {
+        console.log('[Compute] Provider sub-account already funded');
+      } else {
+        console.warn('[Compute] transferFund to provider failed:', msg);
+        console.warn(
+          '[Compute] Run `0g-compute-cli deposit --amount 10` + `transfer-fund --provider '
+            + this.providerAddress + ' --amount 1` if inference fails with insufficient balance.',
+        );
+      }
     }
   }
 
