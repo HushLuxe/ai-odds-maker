@@ -1,17 +1,7 @@
 'use client';
 
-interface Market {
-  address: string;
-  question: string;
-  deadline: number;
-  createdAt: number;
-  creator: string;
-  odds?: {
-    value: number;
-    confidence: number;
-    reasoning: string;
-  };
-}
+import { TEEProofBadge } from './TEEProofBadge';
+import type { Market } from '../lib/types';
 
 interface MarketCardProps {
   market: Market;
@@ -44,6 +34,9 @@ export function MarketCard({ market, onTrade }: MarketCardProps) {
         <div className="flex items-center justify-between mb-2">
           <span className="text-sm text-gray-400">AI Odds</span>
           <span className="text-xs text-purple-300">{confidence}% confidence</span>
+        </div>
+        <div className="flex justify-end mb-2">
+          <TEEProofBadge proof={market.odds?.proof} variant="compact" />
         </div>
         
         <div className="flex items-center gap-4">

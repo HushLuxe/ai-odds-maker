@@ -2,17 +2,15 @@
 
 import { useState, useEffect } from 'react';
 import { TradePanel } from '../components/TradePanel';
+import { TEEProofBadge } from './TEEProofBadge';
+import { useOddsHistory } from '../hooks/useOddsHistory';
+import type { Odds, TeeProofEnvelope } from '../lib/types';
 
 interface MarketDetailProps {
   marketAddress: string;
   question: string;
   deadline: number;
-  odds: {
-    yes: number;
-    no: number;
-    confidence: number;
-    reasoning: string;
-  };
+  odds: Odds & { yes: number; no: number };
   ammState: {
     yesReserve: number;
     noReserve: number;
@@ -21,6 +19,7 @@ interface MarketDetailProps {
     yes: number;
     no: number;
   };
+  proof?: TeeProofEnvelope;
   onBack: () => void;
 }
 
@@ -31,9 +30,11 @@ export function MarketDetail({
   odds,
   ammState,
   userShares,
+  proof,
   onBack
 }: MarketDetailProps) {
   const [activeTab, setActiveTab] = useState<'trade' | 'details' | 'history'>('trade');
+  const { records: onChainHistory, isLoading: historyLoading } = useOddsHistory(marketAddress);
 
   const timeLeft = deadline - Math.floor(Date.now() / 1000);
   const daysLeft = Math.floor(timeLeft / 86400);
@@ -109,6 +110,12 @@ export function MarketDetail({
                   <div className="bg-gray-900/50 rounded-lg p-4">
                     <h4 className="text-sm font-medium text-gray-400 mb-2">AI Reasoning</h4>
                     <p className="text-sm text-gray-300">{odds.reasoning}</p>
+                  </div>
+
+                  {/* TEE attestation proof for this odds update */}
+                  <div className="mt-4">
+                    <h4 className="text-sm font-medium text-gray-400 mb-2">TEE Attestation</h4>
+                    <TEEProofBadge proof={proof ?? (odds as Odds & { proof?: TeeProofEnvelope }).proof} variant="full" />
                   </div>
                 </div>
 
@@ -186,18 +193,33 @@ export function MarketDetail({
               <div className="bg-gray-800/50 backdrop-blur-sm rounded-xl border border-purple-500/20 p-6">
                 <h3 className="text-lg font-bold text-white mb-4">Odds History</h3>
                 <div className="space-y-3">
-                  {/* Mock history data */}
-                  {[
-                    { time: '2 hours ago', odds: 62, confidence: 78 },
-                    { time: '5 hours ago', odds: 58, confidence: 75 },
-                    { time: '1 day ago', odds: 55, confidence: 72 },
-                  ].map((entry, i) => (
-                    <div key={i} className="flex items-center justify-between py-2 border-b border-gray-700">
-                      <span className="text-sm text-gray-400">{entry.time}</span>
-                      <span className="text-sm text-white">{entry.odds}% YES</span>
-                      <span className="text-xs text-purple-300">{entry.confidence}% conf</span>
-                    </div>
-                  ))}
+                  {historyLoading && (
+                    <p className="text-sm text-gray-400">Loading on-chain odds history…</p>
+                  )}
+                  {!historyLoading && onChainHistory.length === 0 && (
+                    <p className="text-sm text-gray-400">No odds updates recorded on-chain yet.</p>
+                  )}
+                  {!historyLoading && onChainHistory.length > 0 && (
+                    [...onChainHistory].reverse().map((entry, i) => (
+                      <div key={i} className="flex items-center justify-between py-2 border-b border-gray-700">
+                        <span className="text-sm text-gray-400">
+                          {new Date(entry.timestamp * 1000).toLocaleString()}
+                        </span>
+                        <span className="text-sm text-white">{entry.odds.toFixed(0)}% YES</span>
+                        <span className="text-xs text-purple-300">{entry.confidence.toFixed(0)}% conf</span>
+                        <TEEProofBadge
+                          proof={entry.verified ? {
+                            providerAddress: '',
+                            chatId: null,
+                            verified: true,
+                            model: '0G Compute',
+                            fetchedAt: entry.timestamp * 1000,
+                          } : null}
+                          variant="compact"
+                        />
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             )}

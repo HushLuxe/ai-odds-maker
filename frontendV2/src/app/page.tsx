@@ -4,19 +4,7 @@ import { useState, useEffect } from 'react';
 import { CreateMarketModal } from '../components/CreateMarketModal';
 import { MarketCard } from '../components/MarketCard';
 import { WalletConnect } from '../components/WalletConnect';
-
-interface Market {
-  address: string;
-  question: string;
-  deadline: number;
-  createdAt: number;
-  creator: string;
-  odds?: {
-    value: number;
-    confidence: number;
-    reasoning: string;
-  };
-}
+import type { Market } from '../lib/types';
 
 export default function Home() {
   const [markets, setMarkets] = useState<Market[]>([]);
@@ -36,7 +24,14 @@ export default function Home() {
         odds: {
           value: 65,
           confidence: 82,
-          reasoning: 'Based on current market trends and historical halving cycles, ETH shows strong potential for significant price appreciation.'
+          reasoning: 'Based on current market trends and historical halving cycles, ETH shows strong potential for significant price appreciation.',
+          proof: {
+            providerAddress: '0xa48f01287233509FD694a22Bf840225062E67836',
+            chatId: '1f2dce83-94f7-4d5c-9129-00390e1a68d6',
+            verified: true,
+            model: 'qwen/qwen2.5-omni-7b',
+            fetchedAt: Date.now() - 1000 * 60 * 5,
+          },
         }
       },
       {
@@ -48,7 +43,14 @@ export default function Home() {
         odds: {
           value: 45,
           confidence: 75,
-          reasoning: 'Bitcoin historically reaches new ATH 12-18 months post-halving. Current cycle suggests potential for $150K+ but macro uncertainties remain.'
+          reasoning: 'Bitcoin historically reaches new ATH 12-18 months post-halving. Current cycle suggests potential for $150K+ but macro uncertainties remain.',
+          proof: {
+            providerAddress: '0xa48f01287233509FD694a22Bf840225062E67836',
+            chatId: '7d74fb53-3d66-4ce0-907d-8763819c1ed7',
+            verified: true,
+            model: 'qwen/qwen2.5-omni-7b',
+            fetchedAt: Date.now() - 1000 * 60 * 60,
+          },
         }
       },
       {
@@ -60,7 +62,14 @@ export default function Home() {
         odds: {
           value: 35,
           confidence: 68,
-          reasoning: 'Current LLMs show impressive coding abilities but still struggle with complex system design and novel problem-solving. Timeline uncertain.'
+          reasoning: 'Current LLMs show impressive coding abilities but still struggle with complex system design and novel problem-solving. Timeline uncertain.',
+          proof: {
+            providerAddress: '0xa48f01287233509FD694a22Bf840225062E67836',
+            chatId: null,
+            verified: false,
+            model: 'openai-fallback',
+            fetchedAt: Date.now() - 1000 * 60 * 90,
+          },
         }
       }
     ];
