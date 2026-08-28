@@ -243,3 +243,67 @@ export const FACTORY_ABI = [
     "type": "function"
   }
 ];
+
+// OddsOracle — read odds history + resolution evidence per market.
+// Mirrors OddsOracle.sol: getLatestOdds, getOddsHistory, getResolution.
+export const ORACLE_ABI = [
+  {
+    "inputs": [{ "internalType": "address", "name": "market", "type": "address" }],
+    "name": "getLatestOdds",
+    "outputs": [
+      {
+        "components": [
+          { "internalType": "uint256", "name": "odds", "type": "uint256" },
+          { "internalType": "uint256", "name": "confidence", "type": "uint256" },
+          { "internalType": "string", "name": "reasoning", "type": "string" },
+          { "internalType": "uint256", "name": "timestamp", "type": "uint256" },
+          { "internalType": "bool", "name": "verified", "type": "bool" }
+        ],
+        "internalType": "struct OddsOracle.OracleRecord",
+        "name": "",
+        "type": "tuple"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [{ "internalType": "address", "name": "market", "type": "address" }],
+    "name": "getOddsHistory",
+    "outputs": [
+      {
+        "components": [
+          { "internalType": "uint256", "name": "odds", "type": "uint256" },
+          { "internalType": "uint256", "name": "confidence", "type": "uint256" },
+          { "internalType": "string", "name": "reasoning", "type": "string" },
+          { "internalType": "uint256", "name": "timestamp", "type": "uint256" },
+          { "internalType": "bool", "name": "verified", "type": "bool" }
+        ],
+        "internalType": "struct OddsOracle.OracleRecord[]",
+        "name": "",
+        "type": "tuple[]"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [{ "internalType": "address", "name": "market", "type": "address" }],
+    "name": "getResolution",
+    "outputs": [
+      {
+        "components": [
+          { "internalType": "bool", "name": "outcome", "type": "bool" },
+          { "internalType": "string", "name": "evidence", "type": "string" },
+          { "internalType": "uint256", "name": "timestamp", "type": "uint256" },
+          { "internalType": "address", "name": "resolver", "type": "address" }
+        ],
+        "internalType": "struct OddsOracle.ResolutionRecord",
+        "name": "",
+        "type": "tuple"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  }
+];
